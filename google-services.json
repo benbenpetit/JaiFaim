@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "353099274105",
+    "project_id": "jai-faim-app",
+    "storage_bucket": "jai-faim-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:353099274105:android:eea756a3c063164bd181a8",
+        "android_client_info": {
+          "package_name": "com.benbenpetit.jaifaim"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "353099274105-omn19kcnrnlanhtmssdkrgle96agije4.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.benbenpetit.jaifaim",
+            "certificate_hash": "93912f867016d3f19d7dc35ac238488adb8afacd"
+          }
+        },
+        {
+          "client_id": "353099274105-e3s1t3n5io7nn3mdrng5c7ieinmkigvo.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAiQix4fVz2tvjO0Xh2UXv2b9RTN8RQesg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "353099274105-e3s1t3n5io7nn3mdrng5c7ieinmkigvo.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

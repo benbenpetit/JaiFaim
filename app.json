@@ -1,0 +1,79 @@
+{
+  "expo": {
+    "name": "JaiFaim",
+    "slug": "jaifaim",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/android/icon.png",
+    "scheme": "jaifaim",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#FBFFF3",
+        "foregroundImage": "./assets/android/icon-foreground.png",
+        "backgroundImage": "./assets/android/icon-background.png",
+        "monochromeImage": "./assets/android/icon-foreground.png"
+      },
+      "edgeToEdgeEnabled": true,
+      "predictiveBackGestureEnabled": false,
+      "googleServicesFile": "./google-services.json",
+      "package": "com.benbenpetit.jaifaim"
+    },
+    "web": {
+      "output": "static"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/android/notification-icon.png",
+          "color": "#00401F",
+          "defaultChannel": "default"
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/android/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#FBFFF3",
+          "dark": {
+            "backgroundColor": "#FBFFF3"
+          }
+        }
+      ],
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "node_modules/@expo-google-fonts/inter/400Regular/Inter_400Regular.ttf",
+            "node_modules/@expo-google-fonts/inter/500Medium/Inter_500Medium.ttf",
+            "node_modules/@expo-google-fonts/inter/600SemiBold/Inter_600SemiBold.ttf"
+          ]
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "L'application a besoin d'accéder à vos photos pour que vous puissiez sélectionner une image de votre galerie."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "e0b72aa3-635b-41bc-8d08-ef201f0f6c18"
+      }
+    },
+    "owner": "benbenpetit"
+  }
+}
