@@ -137,22 +137,10 @@ export const Filters = ({
       {filters.ingredientGroups.length > 0 && (
         <FlexContainer gap='xs'>
           <ThemeText typo='p'>Ingrédients :</ThemeText>
-
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            bounces={false}
-            overScrollMode='never'
-            decelerationRate={0.95}
-            disableIntervalMomentum
-            scrollEventThrottle={16}
+          <View
             style={{
-              marginHorizontal: -T.spacings.lg,
-              paddingHorizontal: T.spacings.lg
-            }}
-            contentContainerStyle={{
-              paddingRight: T.spacings.lg * 2,
-              paddingBottom: 4
+              flexDirection: 'row',
+              flexWrap: 'wrap'
             }}
           >
             {filters.ingredientGroups.map((group) => (
@@ -175,8 +163,7 @@ export const Filters = ({
                 <ThemeText typo='p'>{group.label}</ThemeText>
               </TouchableOpacity>
             ))}
-          </ScrollView>
-
+          </View>
           <FlexContainer dir='row' gap='xs' style={{ flexWrap: 'wrap' }}>
             {sortedCurrentIngredients.map((tag) => (
               <Tag

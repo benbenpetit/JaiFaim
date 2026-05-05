@@ -15,7 +15,7 @@ import type { Ingredient, Recipe, RecipeFilters } from '@/types'
 import T from '@/constants/theme'
 import { ChevronDown, ChevronUp, Save } from 'lucide-react-native'
 import { TrueSheet } from '@lodev09/react-native-true-sheet'
-import { getImageSize, pickImage } from '@/utils/pick-image'
+import { pickImage } from '@/utils/pick-image'
 import { SaveFormat, ImageManipulator } from 'expo-image-manipulator'
 import { recipePlaceholderBase64 } from '@/constants/base64-placeholder'
 import { FlexContainer } from '@/components/FlexContainer'
@@ -85,6 +85,7 @@ export const AddRecipeModal = ({ ref, onClose, onSubmit }: Props) => {
   const [instructions, setInstructions] = useState<string>('')
 
   const [isSaving, setIsSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const isLoading = step === 'loading_oembed' || step === 'loading_gemini'
 
   const [isTiktokModalVisible, setTiktokModalVisible] = useState(false)
@@ -145,6 +146,7 @@ export const AddRecipeModal = ({ ref, onClose, onSubmit }: Props) => {
         scheduleOnRN(setIsFocused, false)
         scheduleOnRN(setTiktokUrl, '')
         scheduleOnRN(setStep, 'form')
+        scheduleOnRN(setError, null)
       }
     )
   }
@@ -155,49 +157,70 @@ export const AddRecipeModal = ({ ref, onClose, onSubmit }: Props) => {
   }
 
   const handleTiktokSubmit = async () => {
-    const url = tiktokUrl.trim()
+    setError(null)
+    setIsFocused(false)
 
+    const url = tiktokUrl.trim()
     if (!url.includes('tiktok.com') || url.length < 25) return
 
-    setStep('loading_oembed')
-    const oembed = await fetchTikTokOEmbed(url)
+    try {
+      setStep('loading_oembed')
 
-    if (oembed?.title) setTitle(oembed.title.slice(0, 80))
-    if (oembed?.thumbnail) {
-      setImage(oembed.thumbnail)
-      const size = await getImageSize(oembed.thumbnail)
-      setImageSize(size)
-    }
+      const oembed = await fetchTikTokOEmbed(url)
 
-    setStep('loading_gemini')
-    const extracted = await extractRecipeWithGemini(
-      oembed?.caption || '',
-      oembed?.title || ''
-    )
+      if (oembed?.title) setTitle(oembed.title.slice(0, 80))
+      if (oembed?.thumbnail) setImage(oembed.thumbnail)
 
-    if (extracted) {
-      if (extracted.title) setTitle(extracted.title)
-      if (extracted.description) setDescription(extracted.description)
-      if (extracted.colorId) {
-        const accent = ACCENTS.find((a) => a.id === extracted.colorId)
-        if (accent) setAccent(accent)
-      }
-      if (extracted.tags?.length) setActiveTags(extracted.tags)
-      if (extracted.ingredients?.length) {
-        setIngredients(
-          extracted.ingredients.map((i) => ({
-            name: i.name,
-            quantity: i.quantity || '',
-            normalized: i.normalized || i.name.toLowerCase(),
-            category: i.category || ''
-          }))
+      try {
+        setStep('loading_gemini')
+
+        const extracted = await extractRecipeWithGemini(
+          oembed?.caption || '',
+          oembed?.title || ''
         )
-      }
-      if (extracted.instructions?.length)
-        setInstructions(extracted.instructions)
-    }
 
-    handleCloseTiktokModal()
+        if (extracted) {
+          if (extracted.title) setTitle(extracted.title)
+          if (extracted.description) setDescription(extracted.description)
+          if (extracted.colorId) {
+            const accent = ACCENTS.find((a) => a.id === extracted.colorId)
+            if (accent) setAccent(accent)
+          }
+          if (extracted.tags?.length) setActiveTags(extracted.tags)
+          if (extracted.ingredients?.length) {
+            setIngredients(
+              extracted.ingredients.map((i) => ({
+                name: i.name,
+                quantity: i.quantity || '',
+                normalized: i.normalized || i.name.toLowerCase(),
+                category: i.category || ''
+              }))
+            )
+          }
+          if (extracted.instructions?.length) {
+            setInstructions(extracted.instructions)
+          }
+          handleCloseTiktokModal()
+        } else {
+          setError('Aucune recette trouvée dans la vidéo TikTok')
+          setStep('form')
+        }
+      } catch (e: any) {
+        if (e.message === 'GEMINI_UNAVAILABLE') {
+          setError('Service IA indisponible, réessaie dans quelques secondes')
+        } else {
+          setError(e.message)
+          setStep('form')
+        }
+      }
+    } catch (e: any) {
+      if (e.message === 'PHOTO_NOT_SUPPORTED') {
+        setError('Les posts photo/carrousel ne sont pas supportés')
+      } else {
+        setError(e.message)
+      }
+      setStep('form')
+    }
   }
 
   const filters = buildFiltersFromRecipes()
@@ -271,8 +294,9 @@ export const AddRecipeModal = ({ ref, onClose, onSubmit }: Props) => {
       .map(addParamsToIngredient)
 
     let compressedImage: string | null = null
-    if (image && imageSize) {
-      const { width, height } = imageSize
+    if (image) {
+      const info = await ImageManipulator.manipulate(image).renderAsync()
+      const { width, height } = info
 
       const size = Math.min(width, height)
       const originX = Math.floor((width - size) / 2)
@@ -280,7 +304,8 @@ export const AddRecipeModal = ({ ref, onClose, onSubmit }: Props) => {
 
       const context = ImageManipulator.manipulate(image)
       context.crop({ originX, originY, width: size, height: size })
-      context.resize({ width: 600, height: 600 })
+      const resize = Math.min(600, size)
+      context.resize({ width: resize, height: resize })
 
       const rendered = await context.renderAsync()
       const saved = await rendered.saveAsync({
@@ -641,33 +666,42 @@ export const AddRecipeModal = ({ ref, onClose, onSubmit }: Props) => {
                   recette
                 </ThemeText>
               </FlexContainer>
-              <View style={styles.inputContainer}>
-                <TextInput
-                  style={styles.textInput}
-                  placeholder='url'
-                  value={tiktokUrl}
-                  onChangeText={setTiktokUrl}
-                  editable={!isLoading}
-                  numberOfLines={1}
-                  scrollEnabled={false}
-                  onBlur={() => setIsFocused(false)}
-                  onFocus={() => {
-                    setIsFocused(true)
-                  }}
-                  selection={
-                    isFocused
-                      ? { start: tiktokUrl.length, end: tiktokUrl.length }
-                      : { start: 0, end: 0 }
-                  }
-                />
-                <TouchableOpacity
-                  style={styles.paste}
-                  activeOpacity={0.7}
-                  onPress={handlePaste}
-                >
-                  <Text style={styles.pasteText}>coller</Text>
-                </TouchableOpacity>
-              </View>
+              <FlexContainer dir='column' center gap='xs'>
+                <View style={styles.inputContainer}>
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder='url'
+                    value={tiktokUrl}
+                    onChangeText={setTiktokUrl}
+                    editable={!isLoading}
+                    numberOfLines={1}
+                    scrollEnabled={false}
+                    onBlur={() => setIsFocused(false)}
+                    onFocus={() => {
+                      setIsFocused(true)
+                    }}
+                    selection={
+                      isFocused
+                        ? { start: tiktokUrl.length, end: tiktokUrl.length }
+                        : { start: 0, end: 0 }
+                    }
+                  />
+                  <TouchableOpacity
+                    style={styles.paste}
+                    activeOpacity={0.7}
+                    onPress={handlePaste}
+                  >
+                    <Text style={styles.pasteText}>coller</Text>
+                  </TouchableOpacity>
+                </View>
+                {!isLoading && error && (
+                  <Text
+                    style={{ color: T.colors.red, alignSelf: 'flex-start' }}
+                  >
+                    {error}
+                  </Text>
+                )}
+              </FlexContainer>
               {isLoading && (
                 <Text style={{ color: T.colors.greenPrimary, opacity: 0.8 }}>
                   {step === 'loading_oembed'

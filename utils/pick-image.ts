@@ -1,5 +1,5 @@
 import * as ImagePicker from 'expo-image-picker'
-import { Alert, Image } from 'react-native'
+import { Alert } from 'react-native'
 
 export const pickImage = async () => {
   const permissionResult =
@@ -22,10 +22,3 @@ export const pickImage = async () => {
 
   return result
 }
-
-export const getImageSize = (
-  uri: string
-): Promise<{ width: number; height: number }> =>
-  new Promise((resolve, reject) => {
-    Image.getSize(uri, (width, height) => resolve({ width, height }), reject)
-  })

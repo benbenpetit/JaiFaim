@@ -4,6 +4,20 @@ import { useAuth } from '@/contexts/AuthContext'
 import type { Recipe, Ingredient } from '@/types'
 import config from '@/config'
 
+const resolveTikTokUrl = async (url: string): Promise<string> => {
+  if (url.includes('/@') && url.includes('/video/')) return url
+
+  try {
+    const res = await fetch(url, {
+      method: 'HEAD',
+      redirect: 'follow'
+    })
+    return res.url
+  } catch {
+    return url
+  }
+}
+
 export interface OEmbedResult {
   title: string
   caption: string
@@ -13,20 +27,19 @@ export interface OEmbedResult {
 export const fetchTikTokOEmbed = async (
   url: string
 ): Promise<OEmbedResult | null> => {
-  try {
-    const res = await fetch(
-      `https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`
-      // { signal: AbortSignal.timeout(8000) }
-    )
-    if (!res.ok) return null
-    const data = await res.json()
-    return {
-      title: data.title || '',
-      caption: data.title || '',
-      thumbnail: data.thumbnail_url || null
-    }
-  } catch {
-    return null
+  const resolvedUrl = await resolveTikTokUrl(url)
+  if (resolvedUrl.includes('/photo/')) {
+    throw new Error('PHOTO_NOT_SUPPORTED')
+  }
+  const res = await fetch(
+    `https://www.tiktok.com/oembed?url=${encodeURIComponent(resolvedUrl)}`
+  )
+  if (!res.ok) return null
+  const data = await res.json()
+  return {
+    title: data.title || '',
+    caption: data.title || '',
+    thumbnail: data.thumbnail_url || null
   }
 }
 
@@ -61,7 +74,7 @@ Extrait les informations de recette si présentes. Réponds UNIQUEMENT en JSON v
   "ingredients": [
     {
       "name": "nom",
-      "quantity": "quantité écrit en attaché (ex: 200g, 1kg, 100ml, 3c., ou un chiffre/nombre) ou null, mais pas de quantité comme 'une poignée' ou 'un peu' ou 'gousse' ou 'unité' ou autre qui ne peut pas être mis en attaché",
+      "quantity": "quantité écrit en attaché (ex: 200g, 1kg, 100ml, 3c., convertir cup/tasse en g ou l ou cl etc.., ou un chiffre/nombre) ou null, mais pas de quantité comme 'une poignée' ou 'un peu' ou 'gousse' ou 'unité' ou autre qui ne peut pas être mis en attaché",
       "category": "féculents/légumineuses/légumes/fruits/fromages/viandes/poissons/épices/autre (ex: concentré de tomate = tomate etc.)",
       "normalized": "nom générique si nécessaire pour les ingrediénts trop précis (ex: pâtes pour spaghetti/farfalles/complètes, riz pour riz basmati/jasmin, )"
     }
@@ -97,18 +110,25 @@ Si les ingrédients/instructions ne sont pas dans la caption, mets des tableaux 
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { temperature: 0.1, maxOutputTokens: 1024 }
         })
-        // signal: AbortSignal.timeout(15000)
       }
     )
-
-    if (!res.ok) return null
+    if (!res.ok) {
+      if (res.status === 503) throw new Error('GEMINI_UNAVAILABLE')
+      return null
+    }
     const data = await res.json()
     const text = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
     const clean = text.replace(/```json|```/g, '').trim()
-    const parsed = JSON.parse(clean)
+    const sanitized = clean
+      .replace(/,\s*([}\]])/g, '$1')
+      .replace(/"([\s\S]*?)"/g, (match: string) =>
+        match.replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')
+      )
+    const parsed = JSON.parse(sanitized)
     if (parsed === null) return null
     return parsed as ExtractedRecipe
-  } catch {
+  } catch (e: any) {
+    if (e.message === 'GEMINI_UNAVAILABLE') throw e
     return null
   }
 }
