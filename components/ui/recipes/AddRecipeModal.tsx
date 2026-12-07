@@ -156,6 +156,12 @@ export const AddRecipeModal = ({ ref, onClose, onSubmit }: Props) => {
     setTiktokUrl(text)
   }
 
+  const GEMINI_ERRORS: Record<string, string> = {
+    GEMINI_UNAVAILABLE: 'Service IA surchargé, réessaie dans quelques secondes',
+    GEMINI_TIMEOUT: "L'IA met trop de temps à répondre, réessaie",
+    GEMINI_QUOTA: 'Quota IA dépassé, réessaie plus tard'
+  }
+
   const handleTiktokSubmit = async () => {
     setError(null)
     setIsFocused(false)
@@ -167,7 +173,6 @@ export const AddRecipeModal = ({ ref, onClose, onSubmit }: Props) => {
       setStep('loading_oembed')
 
       const oembed = await fetchTikTokOEmbed(url)
-
       if (oembed?.title) setTitle(oembed.title.slice(0, 80))
       if (oembed?.thumbnail) setImage(oembed.thumbnail)
 
@@ -180,6 +185,7 @@ export const AddRecipeModal = ({ ref, onClose, onSubmit }: Props) => {
         )
 
         if (extracted) {
+          console.log(extracted)
           if (extracted.title) setTitle(extracted.title)
           if (extracted.description) setDescription(extracted.description)
           if (extracted.colorId) {
@@ -206,12 +212,9 @@ export const AddRecipeModal = ({ ref, onClose, onSubmit }: Props) => {
           setStep('form')
         }
       } catch (e: any) {
-        if (e.message === 'GEMINI_UNAVAILABLE') {
-          setError('Service IA indisponible, réessaie dans quelques secondes')
-        } else {
-          setError(e.message)
-          setStep('form')
-        }
+        if (oembed?.caption) setDescription(oembed.caption.slice(0, 500))
+        setError(GEMINI_ERRORS[e.message] ?? e.message)
+        setStep('form')
       }
     } catch (e: any) {
       if (e.message === 'PHOTO_NOT_SUPPORTED') {
@@ -342,7 +345,7 @@ export const AddRecipeModal = ({ ref, onClose, onSubmit }: Props) => {
     setStep('form')
     setAccent(
       ACCENTS.filter((a) => a.color !== accent.color)[
-        Math.floor(Math.random() * (ACCENTS.length - 1))
+      Math.floor(Math.random() * (ACCENTS.length - 1))
       ]
     )
     setImage(null)

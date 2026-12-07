@@ -7,7 +7,8 @@ const config = {
   appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID,
   measurementId: process.env.EXPO_PUBLIC_FIREBASE_MEASUREMENT_ID,
   geminiApiKey: process.env.EXPO_PUBLIC_GEMINI_API_KEY,
-  geminiModel: process.env.EXPO_PUBLIC_GEMINI_MODEL || 'gemini-1.5-pro'
+  geminiModel: process.env.EXPO_PUBLIC_GEMINI_MODEL || 'gemini-1.5-pro',
+  geminiFallbackModel: process.env.EXPO_PUBLIC_GEMINI_FALLBACK_MODEL || 'gemini-1.5-turbo'
 }
 
 export default config

@@ -24,6 +24,63 @@ export interface OEmbedResult {
   thumbnail: string | null
 }
 
+const UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
+
+const decodeHtml = (s: string) =>
+  s
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+
+const getMeta = (html: string, prop: string): string | null => {
+  // gère les deux ordres d'attributs (property avant ou après content)
+  const a = html.match(
+    new RegExp(
+      `<meta[^>]+property=["']${prop}["'][^>]+content=["']([^"']*)["']`,
+      'i'
+    )
+  )
+  const b = html.match(
+    new RegExp(
+      `<meta[^>]+content=["']([^"']*)["'][^>]+property=["']${prop}["']`,
+      'i'
+    )
+  )
+  const v = a?.[1] ?? b?.[1]
+  return v ? decodeHtml(v) : null
+}
+
+const parseRehydration = (html: string): OEmbedResult | null => {
+  const m = html.match(
+    /<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/
+  )
+  if (!m) return null
+  try {
+    const json = JSON.parse(m[1])
+    const item =
+      json?.__DEFAULT_SCOPE__?.['webapp.video-detail']?.itemInfo?.itemStruct
+    if (!item) return null
+    const desc: string = item.desc || ''
+    return {
+      title: desc,
+      caption: desc,
+      thumbnail: item.video?.cover || item.video?.originCover || null
+    }
+  } catch {
+    return null
+  }
+}
+
+const makeTitle = (desc: string) =>
+  desc
+    .split('\n')[0] // première ligne
+    .split('#')[0] // avant les hashtags
+    .trim()
+    .slice(0, 80)
+
 export const fetchTikTokOEmbed = async (
   url: string
 ): Promise<OEmbedResult | null> => {
@@ -31,15 +88,45 @@ export const fetchTikTokOEmbed = async (
   if (resolvedUrl.includes('/photo/')) {
     throw new Error('PHOTO_NOT_SUPPORTED')
   }
-  const res = await fetch(
-    `https://www.tiktok.com/oembed?url=${encodeURIComponent(resolvedUrl)}`
-  )
-  if (!res.ok) return null
-  const data = await res.json()
-  return {
-    title: data.title || '',
-    caption: data.title || '',
-    thumbnail: data.thumbnail_url || null
+
+  try {
+    const res = await fetch(resolvedUrl, {
+      headers: {
+        'User-Agent': UA,
+        'Accept-Language': 'fr-FR,fr;q=0.9,en;q=0.8'
+      }
+    })
+    if (res.ok) {
+      const html = await res.text()
+
+      const fromJson = parseRehydration(html)
+      if (fromJson && (fromJson.caption || fromJson.thumbnail)) {
+        return { ...fromJson, title: makeTitle(fromJson.caption) }
+      }
+
+      const caption = getMeta(html, 'og:description') || ''
+      const thumbnail = getMeta(html, 'og:image')
+      if (caption || thumbnail) {
+        return { title: makeTitle(caption), caption, thumbnail }
+      }
+    }
+  } catch {
+    return null
+  }
+
+  try {
+    const res = await fetch(
+      `https://www.tiktok.com/oembed?url=${encodeURIComponent(resolvedUrl)}`
+    )
+    if (!res.ok) return null
+    const data = await res.json()
+    return {
+      title: data.title || '',
+      caption: data.title || '',
+      thumbnail: data.thumbnail_url || null
+    }
+  } catch {
+    return null
   }
 }
 
@@ -52,10 +139,148 @@ export interface ExtractedRecipe {
   tags: string[]
 }
 
+/**
+ * Codes d'erreur levés par extractRecipeWithGemini :
+ * - GEMINI_UNAVAILABLE : 503 (modèle surchargé), après retries
+ * - GEMINI_TIMEOUT     : pas de réponse dans le délai
+ * - GEMINI_QUOTA       : 429 (quota / limite de requêtes)
+ * - GEMINI_HTTP_xxx    : autre erreur HTTP (400 = requête invalide, 404 = modèle inconnu...)
+ */
+const GEMINI_TIMEOUT_MS = 15000
+const GEMINI_RETRY_DELAYS = [2000, 4000, 8000] // retries sur 503, par modèle
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+const callGemini = async (model: string, prompt: string): Promise<string> => {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), GEMINI_TIMEOUT_MS)
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${config.geminiApiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.1,
+            maxOutputTokens: 2048,
+            responseMimeType: 'application/json'
+            // thinkingConfig: { thinkingBudget: 0 }
+          }
+        }),
+        signal: ctrl.signal
+      }
+    )
+
+    if (!res.ok) {
+      console.log(`[gemini] ${model} status`, res.status, await res.text())
+      if (res.status === 429) throw new Error('GEMINI_QUOTA')
+      if (res.status === 503) throw new Error('GEMINI_UNAVAILABLE')
+      throw new Error(`GEMINI_HTTP_${res.status}`)
+    }
+
+    const data = await res.json()
+    const candidate = data.candidates?.[0]
+    const text: string = (candidate?.content?.parts ?? [])
+      .map((p: { text?: string }) => p.text || '')
+      .join('')
+
+    if (!text) {
+      console.log(
+        `[gemini] ${model} réponse vide`,
+        candidate?.finishReason,
+        data.promptFeedback
+      )
+    }
+    return text
+  } catch (e: any) {
+    if (e.name === 'AbortError') throw new Error('GEMINI_TIMEOUT')
+    throw e
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// Essaie chaque modèle dans l'ordre ; retry sur 503 uniquement.
+const generateWithFallback = async (prompt: string): Promise<string> => {
+  const models = [config.geminiModel, config.geminiFallbackModel].filter(
+    Boolean
+  ) as string[]
+
+  let lastError: Error = new Error('GEMINI_UNAVAILABLE')
+
+  for (const model of models) {
+    for (let attempt = 0; attempt <= GEMINI_RETRY_DELAYS.length; attempt++) {
+      try {
+        return await callGemini(model, prompt)
+      } catch (e: any) {
+        lastError = e
+        const canRetry =
+          e.message === 'GEMINI_UNAVAILABLE' &&
+          attempt < GEMINI_RETRY_DELAYS.length
+        if (!canRetry) break // passe au modèle suivant
+        await sleep(GEMINI_RETRY_DELAYS[attempt])
+      }
+    }
+  }
+
+  throw lastError
+}
+
+// Échappe les retours à la ligne / tabulations bruts à l'intérieur des chaînes JSON
+const escapeControlCharsInStrings = (json: string): string => {
+  let out = ''
+  let inString = false
+  let escaped = false
+
+  for (const ch of json) {
+    if (!inString) {
+      if (ch === '"') inString = true
+      out += ch
+      continue
+    }
+
+    if (escaped) {
+      out += ch
+      escaped = false
+    } else if (ch === '\\') {
+      out += ch
+      escaped = true
+    } else if (ch === '"') {
+      out += ch
+      inString = false
+    } else if (ch === '\n') {
+      out += '\\n'
+    } else if (ch === '\r') {
+      out += '\\r'
+    } else if (ch === '\t') {
+      out += '\\t'
+    } else if (ch < ' ') {
+      out += `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
+    } else {
+      out += ch
+    }
+  }
+
+  return out
+}
+
+const parseGeminiJson = (text: string): ExtractedRecipe | null => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    // réponse avec retours à la ligne bruts : on nettoie puis on réessaie
+    return JSON.parse(escapeControlCharsInStrings(text))
+  }
+}
+
 export const extractRecipeWithGemini = async (
   caption: string,
   videoTitle: string
 ): Promise<ExtractedRecipe | null> => {
+  console.log('extractRecipeWithGemini', { caption, videoTitle })
   if (!caption && !videoTitle) return null
 
   const prompt = `Tu es un assistant qui extrait des recettes depuis des descriptions de vidéos TikTok.
@@ -100,35 +325,17 @@ Tag obligatoire : <30mins ou <60mins ou <90mins ou <120mins ou >120mins
 Tags possibles: végé, vegan, hiver, été, spicy, healthy, gourmand, fromages, facile
 Si les ingrédients/instructions ne sont pas dans la caption, mets des tableaux vides.`
 
+  // Les erreurs réseau/Gemini remontent au composant (codes GEMINI_*)
+  const text = await generateWithFallback(prompt)
+  console.log('[gemini] raw', text)
+
+  if (!text) return null
+
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${config.geminiModel}:generateContent?key=${config.geminiApiKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.1, maxOutputTokens: 1024 }
-        })
-      }
-    )
-    if (!res.ok) {
-      if (res.status === 503) throw new Error('GEMINI_UNAVAILABLE')
-      return null
-    }
-    const data = await res.json()
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text || ''
-    const clean = text.replace(/```json|```/g, '').trim()
-    const sanitized = clean
-      .replace(/,\s*([}\]])/g, '$1')
-      .replace(/"([\s\S]*?)"/g, (match: string) =>
-        match.replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')
-      )
-    const parsed = JSON.parse(sanitized)
-    if (parsed === null) return null
-    return parsed as ExtractedRecipe
-  } catch (e: any) {
-    if (e.message === 'GEMINI_UNAVAILABLE') throw e
+    const parsed = parseGeminiJson(text)
+    return parsed ? (parsed as ExtractedRecipe) : null
+  } catch (e) {
+    console.log('[gemini] JSON invalide', e)
     return null
   }
 }
